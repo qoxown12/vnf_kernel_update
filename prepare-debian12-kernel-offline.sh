@@ -19,8 +19,19 @@ bundle_dir="$stage/vnf-kernel-offline"
 
 python3 "$source_dir/vnf.py" build "$bundle_dir/vnf.tar.gz" "$@"
 cp -- "$source_dir/"{vnf.py,install-kernel.sh,README.md} "$bundle_dir/"
-archive="vnf-kernel-amd64-$(date -u +%Y%m%dT%H%M%SZ)-${stage##*.}.tar.gz"
+archive="vnf-kernel-$(date +%Y%m%d%H%M%S).tar.gz"
 tar -C "$stage" -czf "$stage/$archive" vnf-kernel-offline
 (cd -- "$stage" && sha256sum -- "$archive" > "$archive.sha256")
-mv -- "$stage/$archive" "$stage/$archive.sha256" "$output_dir/"
+# Publish without overwriting a bundle created in the same second.
+mv -nT -- "$stage/$archive" "$output_dir/$archive"
+if [[ -e $stage/$archive ]]; then
+    printf 'Archive already exists: %s\n' "$output_dir/$archive" >&2
+    exit 1
+fi
+if ! mv -nT -- "$stage/$archive.sha256" "$output_dir/$archive.sha256" ||
+    [[ -e $stage/$archive.sha256 ]]; then
+    rm -- "$output_dir/$archive"
+    printf 'Could not publish checksum: %s\n' "$output_dir/$archive.sha256" >&2
+    exit 1
+fi
 printf 'Archive: %s\nChecksum: %s.sha256\n' "$output_dir/$archive" "$output_dir/$archive"

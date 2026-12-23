@@ -18,7 +18,7 @@ VNF 가상머신의 Linux 커널, 시스템 CA 인증서 및 추가 보안 패�
 sudo bash prepare-debian12-kernel-offline.sh ./output
 ```
 
-출력된 `vnf-kernel-amd64-*.tar.gz`와 `.sha256`을 대상 VNF로 옮깁니다. 번들에는 준비 VM의 패키지 목록이 포함됩니다. 해시는 준비 VM의 기록과 별도 신뢰 경로로 대조합니다. 기존 VNF 내부 패키지 번들 `vnf.tar.gz` 형식도 유지됩니다.
+생성 파일의 이름은 준비 VM의 현지 시각을 기준으로 `vnf-kernel-YYYYMMDDHHMMSS.tar.gz` 형식을 사용합니다. 이 파일과 같은 이름에 `.sha256`을 붙인 체크섬 파일을 대상 VNF로 옮깁니다. 번들에는 준비 VM의 패키지 목록이 포함됩니다. 해시는 준비 VM의 기록과 별도 신뢰 경로로 대조합니다.
 
 ### 대상 VNF에서 점검 및 설치
 
