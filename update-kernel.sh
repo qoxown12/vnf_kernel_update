@@ -29,7 +29,7 @@ mkdir -p -- "$log_dir"
 timestamp() { date -u +%FT%TZ; }
 log_file=$(mktemp -- "$log_dir/$(date -u +%Y%m%dT%H%M%SZ)-$mode.XXXXXXXX.log")
 
-# Keep stdin attached to the terminal for installation and TLS prompts.
+# Keep stdin attached to the terminal for package scripts and TLS prompts.
 exec 7>&2 8>&1
 exec > >(tee --output-error=warn -a -- "$log_file" >&8 2>&7 7>&- 8>&-) 2>&1
 log_pid=$!
@@ -42,7 +42,9 @@ finish() {
         printf 'ERROR: Log capture failed. Review %s\n' "$log_file" >&2
         if (( status == 0 )); then status=1; fi
     fi
-    if (( status == 0 )); then outcome=PASSED; fi
+    if (( status == 0 )); then
+        if [[ $mode == install ]]; then outcome=SUCCESS; else outcome=PASSED; fi
+    fi
     summary="$(timestamp) ${mode^^} $outcome (exit $status)"
     if ! printf '%s\n' "$summary" >> "$log_file"; then
         printf 'ERROR: Could not save final result to %s\n%s\n' "$log_file" "$summary" >&2
@@ -73,11 +75,6 @@ case "$mode" in
     check|install)
         if [[ ! -f $before ]]; then "${engine[@]}" collect "$before" 9>&-; fi
         if [[ $mode == install && $# == 0 ]]; then
-            "${engine[@]}" check "$archive" "$sha" "$before" 9>&-
-            [[ -t 0 ]] || die 'Interactive input required. For unattended use, confirm traffic safety with --traffic-safe.'
-            printf 'Confirm backup, console access and traffic isolation. Type YES to install: ' >&2
-            read -r confirmation
-            [[ $confirmation == YES ]] || die 'Installation cancelled.'
             set -- --traffic-safe
         fi
         "${engine[@]}" "$mode" "$archive" "$sha" "$before" "$@" 9>&-

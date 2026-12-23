@@ -325,7 +325,7 @@ def operate(args, work):
         require(args.traffic_safe, "Confirm backup, console and traffic isolation first")
         if image:
             backup = backup_grub()
-        subprocess.run(offline_apt(work), check=True)
+        subprocess.run(offline_apt(work, options=["--assume-yes"]), check=True)
         require(not run("dpkg", "--audit"), "Package configuration incomplete")
         run("apt-get", "check")
     for name, version in (packages | info["targets"]).items():

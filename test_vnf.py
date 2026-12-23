@@ -136,6 +136,7 @@ class Tests(unittest.TestCase):
                                   after=self.root / "after", traffic_safe=safe, service=[], tls=[])
         with patch("vnf.unpack", return_value=({"baseline": baseline, "targets": {}}, {}, kernel)), \
              patch("vnf.snapshot", return_value=state), patch("vnf.boot"), \
+             patch("vnf.run", return_value=""), \
              patch("vnf.subprocess.run") as run:
             self.calls = run
             vnf.operate(args, self.work)
@@ -155,6 +156,15 @@ class Tests(unittest.TestCase):
         self.simulate("check")
         self.assertEqual(self.calls.call_count, 1)
         self.assertIn("-s", self.calls.call_args.args[0])
+
+    def test_install_automatically_confirms_the_apt_plan(self):
+        self.simulate("install", safe=True)
+        preview, apply = (call.args[0] for call in self.calls.call_args_list[:2])
+        self.assertIn("-s", preview)
+        self.assertNotIn("--assume-yes", preview)
+        self.assertNotIn("-s", apply)
+        self.assertIn("--assume-yes", apply)
+        self.assertIn("--no-remove", apply)
 
     def test_wrong_boot(self):
         with self.assertRaisesRegex(ValueError, "running"):
@@ -181,19 +191,22 @@ class LauncherTests(unittest.TestCase):
                 "print('Engine diagnostic', file=sys.stderr, flush=True)\n"
                 "if sys.argv[1] == 'collect':\n"
                 "    Path(sys.argv[2]).write_text('{}')\n"
+                "if sys.argv[1] == 'install' and '--traffic-safe' not in sys.argv:\n"
+                "    sys.exit(22)\n"
                 "if '--tls' in sys.argv:\n"
                 "    sys.exit(12)\n"
             )
             runs = [
-                ("check", [], 0), ("install", ["--traffic-safe"], 0),
+                ("check", [], 0), ("install", [], 0), ("install", ["--traffic-safe"], 0),
                 ("check-boot", [], 0), ("configure-boot", [], 0),
                 ("verify", [], 0), ("verify", ["--tls", "test.invalid"], 12),
             ]
             for mode, args, code in runs:
                 with self.subTest(mode=mode, code=code):
-                    result = subprocess.run(["bash", launcher, mode, *args], capture_output=True, text=True)
+                    result = subprocess.run(["bash", launcher, mode, *args], stdin=subprocess.DEVNULL,
+                                            capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, code, result.stdout + result.stderr)
-                    outcome = "PASSED" if code == 0 else "FAILED"
+                    outcome = {"install": "SUCCESS"}.get(mode, "PASSED") if code == 0 else "FAILED"
                     summary = f"{mode.upper()} {outcome} (exit {code})"
                     self.assertTrue(result.stdout.rstrip().endswith(summary))
                     log_line = next(line for line in result.stdout.splitlines() if line.startswith("Log: "))
