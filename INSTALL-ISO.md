@@ -27,19 +27,21 @@ mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update
 
 ## 3. ISO에서 점검 및 설치
 
-마운트된 ISO의 `SHA256SUMS`로 설치 파일과 패키지의 무결성을 확인한 후 점검을 실행합니다.
+마운트된 ISO의 `SHA256SUMS`로 설치 파일과 패키지의 무결성을 확인한 후 점검을 실행합니다. 괄호 안에서만 마운트 디렉터리로 이동합니다.
 
 ```bash
-cd /mnt/vnf-kernel-offline-update &&
-sha256sum -c SHA256SUMS &&
-bash update-kernel.sh check
+(
+  cd /mnt/vnf-kernel-offline-update &&
+  sha256sum -c SHA256SUMS &&
+  bash update-kernel.sh check
+)
 ```
 
 `CHECK PASSED`를 확인하고 백업, 콘솔 접속, 트래픽 전환을 마친 뒤 설치합니다. 설치 확인 입력은 생략되며 실행 즉시 사전 점검을 시작합니다.
 
 ```bash
-bash update-kernel.sh install &&
-bash update-kernel.sh check-boot
+bash /mnt/vnf-kernel-offline-update/update-kernel.sh install &&
+bash /mnt/vnf-kernel-offline-update/update-kernel.sh check-boot
 ```
 
 `INSTALL SUCCESS`와 `CHECK-BOOT PASSED`를 확인합니다. GRUB의 기본 커널과 이전 커널 항목을 확인한 뒤 수동으로 재부팅합니다. 재부팅 후 검증까지 가상 CD/DVD에 ISO를 연결해 둡니다.

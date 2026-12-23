@@ -36,16 +36,18 @@ bash build-kernel-iso.sh "$archive"
 ```bash
 mkdir -p /mnt/vnf-kernel-offline-update &&
 mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update &&
-cd /mnt/vnf-kernel-offline-update &&
-sha256sum -c SHA256SUMS &&
+(
+  cd /mnt/vnf-kernel-offline-update &&
+  sha256sum -c SHA256SUMS &&
   bash update-kernel.sh check
+)
 ```
 
 `check`는 설치 전 상태를 수집하고, 번들과 대상의 패키지 구성을 비교하고, APT 모의 설치를 실행합니다. 커널이 포함된 경우 기존 커널의 GRUB2 항목과 기본 선택도 점검합니다. 상태는 `/var/lib/vnf-kernel-offline/<번들 SHA-256>/before.json`에 저장됩니다. 사전 점검이 통과하고 백업, 콘솔 접속, 트래픽 격리가 끝나면 `install`을 실행합니다. `install`은 모의 설치를 다시 확인한 뒤 패키지 설치를 바로 진행합니다.
 
 ```bash
-bash update-kernel.sh install &&
-bash update-kernel.sh check-boot
+bash /mnt/vnf-kernel-offline-update/update-kernel.sh install &&
+bash /mnt/vnf-kernel-offline-update/update-kernel.sh check-boot
 ```
 
 커널 번들의 `install`은 패키지 설치 전 GRUB 설정을 `/boot/grub/vnf-grub-backup.*`에 백업합니다. 설치 후 `/etc/default/grub.d/zzzz-vnf-kernel-menu.cfg`에 다음 값을 설정합니다.
