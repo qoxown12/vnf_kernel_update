@@ -26,13 +26,14 @@ mkdir -p -- "$output_dir"
 output_dir=$(cd -- "$output_dir" && pwd -P)
 stage=$(mktemp -d -- "$output_dir/.vnf-build.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-mkdir -- "$stage/vnf-kernel-offline"
-bundle_dir="$stage/vnf-kernel-offline"
+bundle_name=vnf-kernel-offline-update
+bundle_dir="$stage/$bundle_name"
+mkdir -- "$bundle_dir"
 
 python3 "$source_dir/vnf.py" build "${build_options[@]}" "$bundle_dir/vnf.tar.gz" "$@"
 cp -- "$source_dir/"{vnf.py,update-kernel.sh,README.md} "$bundle_dir/"
 archive="vnf-kernel-$(date +%Y%m%d%H%M%S).tar.gz"
-tar -C "$stage" -czf "$stage/$archive" vnf-kernel-offline
+tar -C "$stage" -czf "$stage/$archive" "$bundle_name"
 (cd -- "$stage" && sha256sum -- "$archive" > "$archive.sha256")
 # Publish without overwriting a bundle created in the same second.
 mv -nT -- "$stage/$archive" "$output_dir/$archive"

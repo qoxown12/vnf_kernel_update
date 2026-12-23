@@ -28,7 +28,7 @@ sudo bash prepare-debian12-kernel-offline.sh ./output --target-status ./vnf.stat
 
 ```bash
 read -r -p '반입한 tar.gz 파일명: ' archive
-sha256sum -c "$archive.sha256" && tar -xzf "$archive" && cd vnf-kernel-offline &&
+sha256sum -c "$archive.sha256" && tar -xzf "$archive" && cd vnf-kernel-offline-update &&
   bash update-kernel.sh check
 ```
 
