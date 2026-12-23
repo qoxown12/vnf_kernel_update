@@ -8,7 +8,7 @@ VNF 가상머신의 Linux 커널, 시스템 CA 인증서 및 추가 보안 패�
 
 ## 에어갭 작업 순서
 
-반입 → 체크섬 확인 → ISO 연결·마운트 → check → install → check-boot → 수동 재부팅 → verify 순서로 진행합니다. Python 3.11, Bash, iproute2, procps, systemd가 필요합니다. 대상에서 실행하는 명령은 root 권한이 필요합니다. 장치 확인과 재부팅 후 재마운트 절차는 [ISO 배포 가이드](INSTALL-ISO.md)에 있습니다.
+ISO 반입 → 연결·마운트 → 내부 체크섬 확인 → check → install → check-boot → 수동 재부팅 → verify 순서로 진행합니다. Python 3.11, Bash, iproute2, procps, systemd가 필요합니다. 대상에서 실행하는 명령은 root 권한이 필요합니다. 장치 확인과 재부팅 후 재마운트 절차는 [ISO 배포 가이드](INSTALL-ISO.md)에 있습니다.
 
 ### 인터넷 연결 준비 VM에서 다운로드
 
@@ -27,11 +27,11 @@ read -r -p '생성한 tar.gz 경로: ' archive
 bash build-kernel-iso.sh "$archive"
 ```
 
-생성된 `.iso`와 `.iso.sha256`을 내부 반입 경로로 전달합니다. ISO에는 빌드에 사용한 패키지 목록이 포함됩니다. 해시는 준비 VM의 기록과 별도 신뢰 경로로 대조합니다.
+생성된 `.iso` 한 파일을 승인된 내부 반입 경로로 전달합니다. ISO에는 빌드에 사용한 패키지 목록이 포함됩니다. ISO 전체의 전송 검증이 필요한 경우에는 별도 신뢰 경로에서 받은 `.iso.sha256`을 사용합니다.
 
 ### 대상 VNF에서 점검 및 설치
 
-ISO 체크섬을 검증하고 하이퍼바이저에서 대상 VNF의 가상 CD/DVD에 연결합니다. VNF에서 `lsblk`로 `VNF_KERNEL_UPDATE` 볼륨의 장치명을 확인한 뒤 읽기 전용으로 마운트합니다. 아래의 `/dev/sr0`을 실제 장치명에 맞게 조정합니다.
+하이퍼바이저에서 ISO를 대상 VNF의 가상 CD/DVD에 연결합니다. VNF에서 `lsblk`로 `VNF_KERNEL_UPDATE` 볼륨의 장치명을 확인한 뒤 읽기 전용으로 마운트합니다. 아래의 `/dev/sr0`을 실제 장치명에 맞게 조정합니다.
 
 ```bash
 mkdir -p /mnt/vnf-kernel-offline-update &&

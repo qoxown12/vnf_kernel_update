@@ -11,18 +11,13 @@ read -r -p '반입 번들 tar.gz 경로: ' archive
 bash build-kernel-iso.sh "$archive"
 ```
 
-기본 출력은 입력 번들과 같은 이름의 `.iso`와 `.iso.sha256`입니다. 출력 경로를 지정하려면 두 번째 인자로 넣습니다. 생성기는 체크섬을 확인하고 ISO에 들어간 파일을 다시 읽어 검증합니다.
+기본 출력은 입력 번들과 같은 이름의 `.iso`입니다. 출력 경로를 지정하려면 두 번째 인자로 넣습니다. 생성기는 ISO에 들어간 파일을 다시 읽어 검증하고, ISO 전체에 대한 선택 검증용 `.iso.sha256`도 함께 저장합니다.
 
-## 2. ISO 검증 후 VNF에 연결
+## 2. ISO를 VNF에 연결
 
-ISO와 체크섬 파일이 있는 환경에서 아래를 실행합니다. 전달받은 해시는 준비 VM에서 별도로 확인한 값과 대조합니다.
+승인된 내부 반입 경로로 ISO 한 파일을 전달하고 하이퍼바이저에서 대상 VNF의 가상 CD/DVD에 연결합니다. ISO 전체에 대한 전송 검증이 필요한 환경에서만 신뢰할 수 있는 경로로 받은 `.iso.sha256`을 사용합니다.
 
-```bash
-read -r -p 'ISO 파일명: ' iso
-sha256sum -c "$iso.sha256"
-```
-
-하이퍼바이저에서 ISO를 대상 VNF의 가상 CD/DVD에 연결합니다. VM 내에서 `lsblk`로 `VNF_KERNEL_UPDATE` 볼륨의 장치를 확인합니다. 아래의 `/dev/sr0`을 실제 장치에 맞게 조정합니다. VM 내부 명령은 root로 실행합니다.
+VM 내에서 `lsblk`로 `VNF_KERNEL_UPDATE` 볼륨의 장치를 확인합니다. 아래의 `/dev/sr0`을 실제 장치에 맞게 조정합니다. VM 내부 명령은 root로 실행합니다.
 
 ```bash
 lsblk -o NAME,TYPE,FSTYPE,LABEL,MOUNTPOINTS
@@ -31,6 +26,8 @@ mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update
 ```
 
 ## 3. ISO에서 점검 및 설치
+
+마운트된 ISO의 `SHA256SUMS`로 설치 파일과 패키지의 무결성을 확인한 후 점검을 실행합니다.
 
 ```bash
 cd /mnt/vnf-kernel-offline-update &&
