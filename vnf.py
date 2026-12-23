@@ -48,8 +48,13 @@ def check_host():
     installed("linux-image-" + platform.release())
 
 
-def installed(name):
-    status, version = run("dpkg-query", "-W", "-f=${Status}\t${Version}", name).split("\t")
+def dpkg_query(*args, admindir=None):
+    options = [f"--admindir={admindir}"] if admindir is not None else []
+    return run("dpkg-query", *options, *args)
+
+
+def installed(name, admindir=None):
+    status, version = dpkg_query("-W", "-f=${Status}\t${Version}", name, admindir=admindir).split("\t")
     require(status == "install ok installed", name + " is not configured")
     return version
 
@@ -81,11 +86,27 @@ def metadata(path):
 
 
 def build(args, work):
+    admindir = None
+    apt_options = []
+    if args.target_status is not None:
+        admindir = work / "target-dpkg"
+        admindir.mkdir()
+        status = admindir / "status"
+        shutil.copyfile(args.target_status, status)
+        apt_options = [
+            "-o", f"Dir::State::status={status}",
+            "-o", f"Dir::State::extended_states={admindir}/extended_states",
+            "-o", "Dir::Cache::pkgcache=",
+            "-o", "Dir::Cache::srcpkgcache=",
+        ]
+    baseline = dpkg_query("-W", admindir=admindir)
+    require(baseline, "The dpkg package status is empty")
     subprocess.run(["apt-get", "update", "--error-on=any"], check=True)
     if not args.packages:
         args.packages = []
         for name in (KERNEL, CA):
-            match = re.search(r"^\s+Candidate: (\S+)$", run("apt-cache", "policy", name), re.M)
+            policy = run("apt-cache", *apt_options, "policy", name)
+            match = re.search(r"^\s+Candidate: (\S+)$", policy, re.M)
             require(match and match[1] != "(none)", f"No APT candidate for {name}")
             args.packages.append(f"{name}={match[1]}")
         print("APT candidates:", " ".join(args.packages), flush=True)
@@ -94,19 +115,20 @@ def build(args, work):
         name, _, version = spec.partition("=")
         require(re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", name) and version and name not in targets,
                 "Specify unique package=version arguments")
-        old = installed(name)
+        old = installed(name, admindir)
         subprocess.run(["dpkg", "--compare-versions", version, "ge", old], check=True)
         targets[name] = version
     (work / "partial").mkdir()
-    subprocess.run(["apt-get", "-o", f"Dir::Cache::archives={work}/", "--download-only", "--assume-yes",
+    subprocess.run(["apt-get", *apt_options, "-o", f"Dir::Cache::archives={work}/", "--download-only", "--assume-yes",
                     "--no-remove", "install", *args.packages], check=True)
     files = sorted(work.glob("*.deb"))
     require(files, "No updates downloaded")
-    manifest = {"targets": targets, "baseline": run("dpkg-query", "-W"),
+    manifest = {"targets": targets, "baseline": baseline,
                 "files": {p.name: digest(p) for p in files}}
     info = work / "manifest.json"
     info.write_text(json.dumps(manifest))
-    validate(work)
+    validate(work, admindir)
+    subprocess.run(offline_apt(work, apt_options, simulate=True), check=True)
     with tarfile.open(args.archive, "x:gz") as tar:
         for path in [info, *files]:
             tar.add(path, arcname=path.name)
@@ -128,14 +150,14 @@ def unpack(archive, expected, work):
     return validate(work)
 
 
-def validate(work):
+def validate(work, admindir=None):
     info = json.loads((work / "manifest.json").read_text())
     files = sorted(work.glob("*.deb"))
     require(files and {p.name: digest(p) for p in files} == info["files"], "Invalid package set")
     packages = dict(metadata(p) for p in files)
     require(len(packages) == len(files), "Duplicate package")
     for name, version in info["targets"].items():
-        require((packages[name] if name in packages else installed(name)) == version,
+        require((packages[name] if name in packages else installed(name, admindir)) == version,
                 "Missing target " + name)
     images = [n.removeprefix("linux-image-") for n in packages
               if re.fullmatch(r"linux-image-[0-9][\w.+-]*-amd64", n)]
@@ -143,6 +165,16 @@ def validate(work):
     if KERNEL in packages:
         require(images, "Missing kernel image")
     return info, packages, images[0] if images else None
+
+
+def offline_apt(work, options=(), simulate=False):
+    empty = work / "empty"
+    empty.mkdir(exist_ok=True)
+    (empty / "sources.list").touch()
+    mode = ["-s"] if simulate else []
+    return ["apt-get", *mode, "--no-download", "--no-remove", *options,
+            "-o", f"Dir::Etc::sourcelist={empty}/sources.list",
+            "-o", f"Dir::Etc::sourceparts={empty}", "install", *sorted(work.glob("*.deb"))]
 
 
 def kernel_files(release):
@@ -272,21 +304,18 @@ def operate(args, work):
         current = snapshot()
         # Traffic isolation can change addresses and routes after the baseline.
         require(all(before[k] == current[k] for k in ("kernel", "packages")), "State changed since capture. Review and collect again")
-        require(before["packages"] == info["baseline"], "Build and target package lists differ")
+        require(before["packages"] == info["baseline"],
+                "Build and target package lists differ. Export /var/lib/dpkg/status from this VNF and "
+                "rebuild with --target-status")
         if image:
             grub_preflight(current["kernel"])
-        empty = work / "empty"
-        empty.mkdir()
-        (empty / "sources.list").touch()
-        apt = ["apt-get", "--no-download", "--no-remove", "-o", f"Dir::Etc::sourcelist={empty}/sources.list",
-               "-o", f"Dir::Etc::sourceparts={empty}", "install", *sorted(work.glob("*.deb"))]
-        subprocess.run(apt[:1] + ["-s"] + apt[1:], check=True)
+        subprocess.run(offline_apt(work, simulate=True), check=True)
         if args.action == "check":
             return
         require(args.traffic_safe, "Confirm backup, console and traffic isolation first")
         if image:
             backup = backup_grub()
-        subprocess.run(apt, check=True)
+        subprocess.run(offline_apt(work), check=True)
         require(not run("dpkg", "--audit"), "Package configuration incomplete")
         run("apt-get", "check")
     for name, version in (packages | info["targets"]).items():
@@ -343,6 +372,7 @@ def main():
         p = sub.add_parser(action)
         p.add_argument("archive", type=Path)
         if action == "build":
+            p.add_argument("--target-status", type=Path, help="dpkg status exported from the target VNF")
             p.add_argument("packages", nargs="*", metavar="package=version")
             continue
         p.add_argument("sha256")

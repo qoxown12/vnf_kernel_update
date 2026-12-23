@@ -2,6 +2,7 @@ import argparse
 import io
 import json
 from pathlib import Path
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -54,6 +55,41 @@ class Tests(unittest.TestCase):
         self.archive([("manifest.json", json.dumps(manifest).encode()), (deb.name, deb.read_bytes())])
         self.assertEqual(vnf.unpack(self.tar, vnf.digest(self.tar), self.work)[1], manifest["targets"])
         vnf.run("apt-get", "-s", "--no-download", "--no-remove", "install", self.work / deb.name)
+
+    def test_build_uses_exported_target_dependency_state(self):
+        status = self.root / "exported.status"
+        status.write_text(
+            "Package: vnf-test-only\nStatus: install ok installed\nVersion: 1\n"
+            "Architecture: all\nMaintainer: Test <test@example.org>\nDescription: test\n\n"
+            "Package: vnf-target-dependency\nStatus: install ok installed\nVersion: 1\n"
+            "Architecture: all\nMaintainer: Test <test@example.org>\nDescription: test\n"
+        )
+        src = self.root / "src"
+        (src / "DEBIAN").mkdir(parents=True)
+        (src / "DEBIAN/control").write_text(
+            "Package: vnf-test-only\nVersion: 2\nArchitecture: all\n"
+            "Depends: vnf-target-dependency (= 1)\n"
+            "Maintainer: Test <test@example.org>\nDescription: test\n"
+        )
+        deb = self.root / "test.deb"
+        vnf.run("dpkg-deb", "--build", src, deb)
+        args = argparse.Namespace(target_status=status, packages=["vnf-test-only=2"], archive=self.tar)
+        run = vnf.subprocess.run
+
+        def simulate_download(command, **kwargs):
+            if command[0:2] == ["apt-get", "update"]:
+                return
+            if "--download-only" in command:
+                self.assertIn(f"Dir::State::status={self.work}/target-dpkg/status", command)
+                shutil.copyfile(deb, self.work / deb.name)
+                return
+            return run(command, **kwargs)
+
+        with patch("vnf.subprocess.run", side_effect=simulate_download):
+            vnf.build(args, self.work)
+        with tarfile.open(self.tar) as archive:
+            manifest = json.load(archive.extractfile("manifest.json"))
+        self.assertEqual(manifest["baseline"], "vnf-target-dependency\t1\nvnf-test-only\t1")
 
     def simulate(self, action, baseline="a", safe=False, kernel=None):
         before = self.root / "before"
