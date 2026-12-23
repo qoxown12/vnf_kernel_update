@@ -171,7 +171,7 @@ class LauncherTests(unittest.TestCase):
             launcher = root / "update-kernel.sh"
             source = Path(__file__).with_name("update-kernel.sh").read_text()
             source = source.replace("state_root=/var/lib/vnf-kernel-offline", f"state_root={shlex.quote(str(state))}")
-            source = source.replace("log_dir=/var/log/vnf-kernel-offline", f"log_dir={shlex.quote(str(logs))}")
+            source = source.replace("log_dir=/var/log/vnf-kernel-offline-update", f"log_dir={shlex.quote(str(logs))}")
             launcher.write_text(source)
             (root / "vnf.tar.gz").touch()
             (root / "vnf.tar.gz.sha256").write_text("0" * 64 + "  vnf.tar.gz\n")

@@ -63,10 +63,10 @@ bash update-kernel.sh verify --service "$unit" --tls "$host"
 
 ### 실행 결과와 로그
 
-`bash update-kernel.sh`는 각 실행의 시작·종료 시각, 번들 SHA-256, APT·GRUB 출력과 오류를 `/var/log/vnf-kernel-offline/`에 저장합니다. 실행할 때마다 새 로그를 만들고 화면에 경로를 표시합니다. 마지막 줄의 `CHECK PASSED (exit 0)` 또는 `INSTALL FAILED (exit 1)` 같은 문구로 단계별 결과와 종료 코드를 확인할 수 있습니다. 이전 버전으로 생성한 로그는 `/var/lib/vnf-kernel-offline/logs/`에서 확인할 수 있습니다.
+`bash update-kernel.sh`는 각 실행의 시작·종료 시각, 번들 SHA-256, APT·GRUB 출력과 오류를 `/var/log/vnf-kernel-offline-update/`에 저장합니다. 실행할 때마다 새 로그를 만들고 화면에 경로를 표시합니다. 마지막 줄의 `CHECK PASSED (exit 0)` 또는 `INSTALL FAILED (exit 1)` 같은 문구로 단계별 결과와 종료 코드를 확인할 수 있습니다. 이전 버전의 로그는 `/var/log/vnf-kernel-offline/` 또는 `/var/lib/vnf-kernel-offline/logs/`에서 확인할 수 있습니다.
 
 ```bash
-ls -lt /var/log/vnf-kernel-offline/
+ls -lt /var/log/vnf-kernel-offline-update/
 ```
 
 ## 수동 작업 절차 및 운영 판단 기준
