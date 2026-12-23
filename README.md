@@ -8,7 +8,7 @@ VNF 가상머신의 Linux 커널, 시스템 CA 인증서 및 추가 보안 패�
 
 ## 에어갭 작업 순서
 
-[SystemVM 설치 절차](https://github.com/qoxown12/systemvm_kernel_update/blob/255b9793740c9b38fc6a163e04befe02fa0cae39/INSTALL.md)와 동일하게 반입 → 체크섬 → 압축 해제 → check → install → check-boot → 수동 재부팅 → verify 순서로 진행합니다. Python 3.11, Bash, iproute2, procps, systemd가 필요합니다. 대상에서 실행하는 명령은 root 권한이 필요합니다.
+반입 → 체크섬 확인 → ISO 연결·마운트 → check → install → check-boot → 수동 재부팅 → verify 순서로 진행합니다. Python 3.11, Bash, iproute2, procps, systemd가 필요합니다. 대상에서 실행하는 명령은 root 권한이 필요합니다. 장치 확인과 재부팅 후 재마운트 절차는 [ISO 배포 가이드](INSTALL-ISO.md)에 있습니다.
 
 ### 인터넷 연결 준비 VM에서 다운로드
 
@@ -20,22 +20,31 @@ sudo bash prepare-debian12-kernel-offline.sh ./output --target-status ./vnf.stat
 
 대상과 설치 패키지 목록 및 버전이 같은 준비 VM에서는 `--target-status`를 생략할 수 있습니다. 버전을 따로 지정하지 않으면 구성된 APT 소스의 커널과 CA 후보 버전을 사용합니다. 지정 버전으로 빌드하려면 명령 끝에 `패키지=버전`을 추가합니다. 반입 전에 버전과 변경 내용을 검토합니다.
 
-생성 파일의 이름은 준비 VM의 현지 시각을 기준으로 `vnf-kernel-YYYYMMDDHHMMSS.tar.gz` 형식을 사용합니다. 이 파일과 같은 이름에 `.sha256`을 붙인 체크섬 파일을 대상 VNF로 옮깁니다. 번들에는 빌드에 사용한 패키지 목록이 포함됩니다. 해시는 준비 VM의 기록과 별도 신뢰 경로로 대조합니다.
+생성한 `vnf-kernel-YYYYMMDDHHMMSS.tar.gz`와 체크섬 파일을 같은 디렉터리에 둡니다. 준비 VM에서 `genisoimage`를 사용할 수 있게 한 뒤 ISO로 변환합니다.
+
+```bash
+read -r -p '생성한 tar.gz 경로: ' archive
+bash build-kernel-iso.sh "$archive"
+```
+
+생성된 `.iso`와 `.iso.sha256`을 내부 반입 경로로 전달합니다. ISO에는 빌드에 사용한 패키지 목록이 포함됩니다. 해시는 준비 VM의 기록과 별도 신뢰 경로로 대조합니다.
 
 ### 대상 VNF에서 점검 및 설치
 
-반입 파일을 둔 디렉터리에서 root로 실행합니다. 아래 `read`에서 실제 반입 파일명을 입력합니다.
+ISO 체크섬을 검증하고 하이퍼바이저에서 대상 VNF의 가상 CD/DVD에 연결합니다. VNF에서 `lsblk`로 `VNF_KERNEL_UPDATE` 볼륨의 장치명을 확인한 뒤 읽기 전용으로 마운트합니다. 아래의 `/dev/sr0`을 실제 장치명에 맞게 조정합니다.
 
 ```bash
-read -r -p '반입한 tar.gz 파일명: ' archive
-sha256sum -c "$archive.sha256" && tar -xzf "$archive" && cd vnf-kernel-offline-update &&
+mkdir -p /mnt/vnf-kernel-offline-update &&
+mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update &&
+cd /mnt/vnf-kernel-offline-update &&
+sha256sum -c SHA256SUMS &&
   bash update-kernel.sh check
 ```
 
 `check`는 설치 전 상태를 수집하고, 번들과 대상의 패키지 구성을 비교하고, APT 모의 설치를 실행합니다. 커널이 포함된 경우 기존 커널의 GRUB2 항목과 기본 선택도 점검합니다. 상태는 `/var/lib/vnf-kernel-offline/<번들 SHA-256>/before.json`에 저장됩니다. 사전 점검이 통과하고 백업, 콘솔 접속, 트래픽 격리가 끝나면 `install`을 실행합니다. `install`은 모의 설치를 다시 확인한 뒤 패키지 설치를 바로 진행합니다.
 
 ```bash
-bash update-kernel.sh install
+bash update-kernel.sh install &&
 bash update-kernel.sh check-boot
 ```
 
@@ -51,12 +60,12 @@ GRUB_RECORDFAIL_TIMEOUT=10
 
 ### 재부팅 후 검증
 
-`install` 및 `check-boot`가 성공한 뒤 6절에 따라 콘솔에서 수동 재부팅합니다. 이전 커널은 VM 콘솔의 GRUB 고급 옵션에서 선택할 수 있습니다. 다시 접속해 같은 디렉터리에서 검증합니다. `--service`와 `--tls`는 여러 번 지정할 수 있습니다. CA를 업데이트한 뒤 간단히 `bash update-kernel.sh verify`를 실행하면 에어갭 VNF에서 접근 가능한 HTTPS 호스트 이름을 입력하라는 프롬프트가 표시됩니다.
+`install` 및 `check-boot`가 성공한 뒤 6절에 따라 콘솔에서 수동 재부팅합니다. 이전 커널은 VM 콘솔의 GRUB 고급 옵션에서 선택할 수 있습니다. 다시 접속해 ISO를 재마운트한 뒤 같은 경로에서 검증합니다. `--service`와 `--tls`는 여러 번 지정할 수 있습니다. CA를 업데이트한 뒤 `verify`를 실행하면 에어갭 VNF에서 접근 가능한 HTTPS 호스트 이름을 입력하라는 프롬프트가 표시됩니다.
 
 ```bash
 read -r -p 'VNF systemd 서비스 이름: ' unit
 read -r -p '내부 HTTPS DNS 이름: ' host
-bash update-kernel.sh verify --service "$unit" --tls "$host"
+bash /mnt/vnf-kernel-offline-update/update-kernel.sh verify --service "$unit" --tls "$host"
 ```
 
 `verify`는 재부팅 후 커널 버전, 패키지, 네트워크 및 TLS를 확인합니다. HA 역할과 실제 트래픽은 7절에 따라 확인합니다. 기존 `python3 vnf.py` 호출도 사용할 수 있습니다. 테스트는 개발 환경에서 `python3 -m unittest -v`로 실행합니다.

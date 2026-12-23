@@ -1,0 +1,71 @@
+# VNF 커널 업데이트 ISO 가이드
+
+Debian 12 amd64 VNF에서 사용하는 읽기 전용 데이터 ISO입니다. VM의 CD/DVD에 ISO를 연결하고 기존 디스크로 부팅한 상태에서 실행합니다. ISO에는 해당 VNF의 패키지 목록이 들어 있으므로 내부 반입 경로를 사용합니다.
+
+## 1. 준비 VM에서 ISO 생성
+
+대상 VNF의 패키지 상태를 기준으로 만든 `.tar.gz`와 `.tar.gz.sha256`이 필요합니다. 인터넷 연결이 가능한 준비 VM에 Python 3.11과 `genisoimage`를 준비합니다. `isoinfo`는 Debian의 `genisoimage` 패키지에 포함됩니다.
+
+```bash
+read -r -p '반입 번들 tar.gz 경로: ' archive
+bash build-kernel-iso.sh "$archive"
+```
+
+기본 출력은 입력 번들과 같은 이름의 `.iso`와 `.iso.sha256`입니다. 출력 경로를 지정하려면 두 번째 인자로 넣습니다. 생성기는 체크섬을 확인하고 ISO에 들어간 파일을 다시 읽어 검증합니다.
+
+## 2. ISO 검증 후 VNF에 연결
+
+ISO와 체크섬 파일이 있는 환경에서 아래를 실행합니다. 전달받은 해시는 준비 VM에서 별도로 확인한 값과 대조합니다.
+
+```bash
+read -r -p 'ISO 파일명: ' iso
+sha256sum -c "$iso.sha256"
+```
+
+하이퍼바이저에서 ISO를 대상 VNF의 가상 CD/DVD에 연결합니다. VM 내에서 `lsblk`로 `VNF_KERNEL_UPDATE` 볼륨의 장치를 확인합니다. 아래의 `/dev/sr0`을 실제 장치에 맞게 조정합니다. VM 내부 명령은 root로 실행합니다.
+
+```bash
+lsblk -o NAME,TYPE,FSTYPE,LABEL,MOUNTPOINTS
+mkdir -p /mnt/vnf-kernel-offline-update
+mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update
+```
+
+## 3. ISO에서 점검 및 설치
+
+```bash
+cd /mnt/vnf-kernel-offline-update &&
+sha256sum -c SHA256SUMS &&
+bash update-kernel.sh check
+```
+
+`CHECK PASSED`를 확인하고 백업, 콘솔 접속, 트래픽 전환을 마친 뒤 설치합니다. 설치 확인 입력은 생략되며 실행 즉시 사전 점검을 시작합니다.
+
+```bash
+bash update-kernel.sh install &&
+bash update-kernel.sh check-boot
+```
+
+`INSTALL SUCCESS`와 `CHECK-BOOT PASSED`를 확인합니다. GRUB의 기본 커널과 이전 커널 항목을 확인한 뒤 수동으로 재부팅합니다. 재부팅 후 검증까지 가상 CD/DVD에 ISO를 연결해 둡니다.
+
+```bash
+systemctl reboot
+```
+
+## 4. 재접속 후 마운트 및 검증
+
+`lsblk`로 장치와 마운트 상태를 확인합니다. 다시 마운트할 때 실제 장치명을 사용합니다.
+
+```bash
+mountpoint -q /mnt/vnf-kernel-offline-update ||
+  mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update
+uname -r
+bash /mnt/vnf-kernel-offline-update/update-kernel.sh verify
+```
+
+CA 업데이트가 포함된 경우 VNF에서 접속 가능한 내부 HTTPS 서비스의 DNS 이름을 입력합니다. `VERIFY PASSED`와 실제 VNF 경유 트래픽 정상 여부를 확인합니다. 로그는 VM의 `/var/log/vnf-kernel-offline-update/`에 저장됩니다. 확인을 마치면 ISO를 마운트 해제하고 가상 CD/DVD에서 분리합니다.
+
+```bash
+ls -lt /var/log/vnf-kernel-offline-update/
+cd /
+umount /mnt/vnf-kernel-offline-update
+```
