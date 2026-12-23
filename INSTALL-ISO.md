@@ -59,10 +59,17 @@ uname -r
 bash /mnt/vnf-kernel-offline-update/update-kernel.sh verify
 ```
 
-CA 업데이트가 포함된 경우 VNF에서 접속 가능한 내부 HTTPS 서비스의 DNS 이름을 입력합니다. `VERIFY PASSED`와 실제 VNF 경유 트래픽 정상 여부를 확인합니다. 로그는 VM의 `/var/log/vnf-kernel-offline-update/`에 저장됩니다. 확인을 마치면 ISO를 마운트 해제하고 가상 CD/DVD에서 분리합니다.
+CA 업데이트가 포함된 경우 VNF에서 접속 가능한 내부 HTTPS 서비스의 DNS 이름을 입력합니다. `VERIFY PASSED`와 실제 VNF 경유 트래픽 정상 여부를 확인합니다.
+
+## 5. 작업 완료 후 ISO 분리
+
+로그를 확인하고 마운트 디렉터리에서 나옵니다. 일반 해제가 실패하면 `umount --lazy`로 마운트 지점을 먼저 분리합니다. 해제가 끝나면 하이퍼바이저의 가상 CD/DVD에서 ISO를 분리합니다.
 
 ```bash
 ls -lt /var/log/vnf-kernel-offline-update/
 cd /
-umount /mnt/vnf-kernel-offline-update
+if mountpoint -q /mnt/vnf-kernel-offline-update; then
+  umount /mnt/vnf-kernel-offline-update ||
+    umount --lazy /mnt/vnf-kernel-offline-update
+fi
 ```
