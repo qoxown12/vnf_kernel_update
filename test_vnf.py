@@ -1,10 +1,10 @@
 import argparse
-from contextlib import redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tarfile
 import tempfile
@@ -128,7 +128,7 @@ class Tests(unittest.TestCase):
             manifest = json.load(archive.extractfile("manifest.json"))
         self.assertEqual(manifest["baseline"], "vnf-target-dependency\t1\nvnf-test-only\t1")
 
-    def simulate(self, action, baseline="a", safe=False, kernel=None, apt_error=None):
+    def simulate(self, action, baseline="a", safe=False, kernel=None):
         before = self.root / "before"
         state = {"packages": "a", "kernel": "old", "failed": ""}
         vnf.save(before, state)
@@ -136,7 +136,7 @@ class Tests(unittest.TestCase):
                                   after=self.root / "after", traffic_safe=safe, service=[], tls=[])
         with patch("vnf.unpack", return_value=({"baseline": baseline, "targets": {}}, {}, kernel)), \
              patch("vnf.snapshot", return_value=state), patch("vnf.boot"), \
-             patch("vnf.subprocess.run", side_effect=apt_error) as run:
+             patch("vnf.subprocess.run") as run:
             self.calls = run
             vnf.operate(args, self.work)
 
@@ -152,24 +152,58 @@ class Tests(unittest.TestCase):
         self.assertIn("-s", self.calls.call_args.args[0])
 
     def test_check_only(self):
-        output = io.StringIO()
-        with redirect_stdout(output):
-            self.simulate("check")
+        self.simulate("check")
         self.assertEqual(self.calls.call_count, 1)
         self.assertIn("-s", self.calls.call_args.args[0])
-        self.assertEqual(output.getvalue().splitlines()[-1],
-                         "CHECK PASSED. Offline installation plan verified.")
-
-    def test_failed_apt_check_does_not_report_success(self):
-        output = io.StringIO()
-        error = subprocess.CalledProcessError(100, ["apt-get", "-s"])
-        with redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError):
-            self.simulate("check", apt_error=error)
-        self.assertNotIn("CHECK PASSED", output.getvalue())
 
     def test_wrong_boot(self):
         with self.assertRaisesRegex(ValueError, "running"):
             self.simulate("verify", kernel="new")
+
+
+@unittest.skipUnless(os.geteuid() == 0, "The VNF launcher requires root")
+class LauncherTests(unittest.TestCase):
+    def test_logs_timestamps_and_result_for_each_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "state"
+            launcher = root / "update-kernel.sh"
+            source = Path(__file__).with_name("update-kernel.sh").read_text()
+            launcher.write_text(source.replace("state_root=/var/lib/vnf-kernel-offline",
+                                              f"state_root={shlex.quote(str(state))}"))
+            (root / "vnf.tar.gz").touch()
+            (root / "vnf.tar.gz.sha256").write_text("0" * 64 + "  vnf.tar.gz\n")
+            (root / "vnf.py").write_text(
+                "import sys\nfrom pathlib import Path\n"
+                "print(f'Engine output for {sys.argv[1]}', flush=True)\n"
+                "print('Engine diagnostic', file=sys.stderr, flush=True)\n"
+                "if sys.argv[1] == 'collect':\n"
+                "    Path(sys.argv[2]).write_text('{}')\n"
+                "if '--tls' in sys.argv:\n"
+                "    sys.exit(12)\n"
+            )
+            runs = [
+                ("check", [], 0), ("install", ["--traffic-safe"], 0),
+                ("check-boot", [], 0), ("configure-boot", [], 0),
+                ("verify", [], 0), ("verify", ["--tls", "test.invalid"], 12),
+            ]
+            for mode, args, code in runs:
+                with self.subTest(mode=mode, code=code):
+                    result = subprocess.run(["bash", launcher, mode, *args], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    outcome = "PASSED" if code == 0 else "FAILED"
+                    summary = f"{mode.upper()} {outcome} (exit {code})"
+                    self.assertTrue(result.stdout.rstrip().endswith(summary))
+                    log_line = next(line for line in result.stdout.splitlines() if line.startswith("Log: "))
+                    log = Path(log_line.removeprefix("Log: "))
+                    self.assertEqual(log.parent, state / "logs")
+                    self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+                    contents = log.read_text()
+                    self.assertIn(f"START {mode.upper()}", contents)
+                    self.assertIn(f"Engine output for {mode}", contents)
+                    self.assertIn("Engine diagnostic", contents)
+                    self.assertTrue(contents.rstrip().endswith(summary))
+            self.assertEqual(len(list((state / "logs").glob("*.log"))), len(runs))
 
 
 class GrubTests(unittest.TestCase):

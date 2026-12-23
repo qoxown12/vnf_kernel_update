@@ -32,7 +32,7 @@ sha256sum -c "$archive.sha256" && tar -xzf "$archive" && cd vnf-kernel-offline-u
   bash update-kernel.sh check
 ```
 
-`check`는 설치 전 상태를 수집하고, 번들과 대상의 패키지 구성을 비교하고, APT 모의 설치를 실행합니다. 커널이 포함된 경우 기존 커널의 GRUB2 항목과 기본 선택도 점검합니다. 모든 점검에 성공하면 마지막에 `CHECK PASSED. Offline installation plan verified.`를 출력합니다. 상태는 `/var/lib/vnf-kernel-offline/<번들 SHA-256>/before.json`에 저장됩니다. 사전 점검이 통과하고 백업, 콘솔 접속, 트래픽 격리가 끝나면 `install`을 실행하고 확인 프롬프트에 `YES`를 입력합니다.
+`check`는 설치 전 상태를 수집하고, 번들과 대상의 패키지 구성을 비교하고, APT 모의 설치를 실행합니다. 커널이 포함된 경우 기존 커널의 GRUB2 항목과 기본 선택도 점검합니다. 상태는 `/var/lib/vnf-kernel-offline/<번들 SHA-256>/before.json`에 저장됩니다. 사전 점검이 통과하고 백업, 콘솔 접속, 트래픽 격리가 끝나면 `install`을 실행하고 확인 프롬프트에 `YES`를 입력합니다.
 
 ```bash
 bash update-kernel.sh install
@@ -60,6 +60,14 @@ bash update-kernel.sh verify --service "$unit" --tls "$host"
 ```
 
 `verify`는 재부팅 후 커널 버전, 패키지, 네트워크 및 TLS를 확인합니다. HA 역할과 실제 트래픽은 7절에 따라 확인합니다. 기존 `python3 vnf.py` 호출도 사용할 수 있습니다. 테스트는 개발 환경에서 `python3 -m unittest -v`로 실행합니다.
+
+### 실행 결과와 로그
+
+`bash update-kernel.sh`는 각 실행의 시작·종료 시각, 번들 SHA-256, APT·GRUB 출력과 오류를 `/var/lib/vnf-kernel-offline/logs/`에 저장합니다. 실행할 때마다 새 로그를 만들고 화면에 경로를 표시합니다. 마지막 줄의 `CHECK PASSED (exit 0)` 또는 `INSTALL FAILED (exit 1)` 같은 문구로 단계별 결과와 종료 코드를 확인할 수 있습니다.
+
+```bash
+ls -lt /var/lib/vnf-kernel-offline/logs/
+```
 
 ## 수동 작업 절차 및 운영 판단 기준
 
