@@ -1,4 +1,5 @@
 __pycache__/
+/output/
 *.deb
 *.tar.gz
 *.iso

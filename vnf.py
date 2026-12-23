@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,17 @@ import tempfile
 
 KERNEL = "linux-image-amd64"
 CA = "ca-certificates"
+BOOT = Path("/boot")
+MODULES = Path("/lib/modules")
+GRUB_DEFAULTS = Path("/etc/default/grub")
+GRUB_CONFIG = BOOT / "grub/grub.cfg"
+GRUB_MENU = GRUB_DEFAULTS.parent / "grub.d/zzzz-vnf-kernel-menu.cfg"
+MENU_SETTINGS = (
+    "# Managed by the offline VNF kernel installer.\n"
+    "GRUB_TIMEOUT_STYLE=menu\n"
+    "GRUB_TIMEOUT=10\n"
+    "GRUB_RECORDFAIL_TIMEOUT=10\n"
+)
 
 
 def require(condition, message):
@@ -69,6 +81,14 @@ def metadata(path):
 
 
 def build(args, work):
+    subprocess.run(["apt-get", "update", "--error-on=any"], check=True)
+    if not args.packages:
+        args.packages = []
+        for name in (KERNEL, CA):
+            match = re.search(r"^\s+Candidate: (\S+)$", run("apt-cache", "policy", name), re.M)
+            require(match and match[1] != "(none)", f"No APT candidate for {name}")
+            args.packages.append(f"{name}={match[1]}")
+        print("APT candidates:", " ".join(args.packages), flush=True)
     targets = {}
     for spec in args.packages:
         name, _, version = spec.partition("=")
@@ -77,7 +97,6 @@ def build(args, work):
         old = installed(name)
         subprocess.run(["dpkg", "--compare-versions", version, "ge", old], check=True)
         targets[name] = version
-    subprocess.run(["apt-get", "update", "--error-on=any"], check=True)
     (work / "partial").mkdir()
     subprocess.run(["apt-get", "-o", f"Dir::Cache::archives={work}/", "--download-only", "--assume-yes",
                     "--no-remove", "install", *args.packages], check=True)
@@ -126,14 +145,120 @@ def validate(work):
     return info, packages, images[0] if images else None
 
 
-def boot(release):
+def kernel_files(release):
     installed("linux-image-" + release)
     for prefix in ("vmlinuz-", "initrd.img-"):
-        require((Path("/boot") / (prefix + release)).stat().st_size, "Empty boot file")
-    cfg = Path("/boot/grub/grub.cfg")
+        path = BOOT / (prefix + release)
+        require(path.is_file() and path.stat().st_size, f"Missing or empty {path}. Do not reboot")
+    require((MODULES / release).is_dir(), f"Missing modules for {release}. Do not reboot")
+
+
+def grub_entries(cfg):
     run("grub-script-check", cfg)
-    require("vmlinuz-" + release in cfg.read_text(), "Kernel missing in GRUB")
-    print("Confirm GRUB default and recovery entry manually:", release, run("grub-editenv", "list"))
+    config = cfg.read_text()
+    # Debian's grub-mkconfig closes each generated entry at its opening indentation.
+    entries = {}
+    for match in re.finditer(r"^([ \t]*)menuentry[ \t]+[^\n]*\{\n(.*?)^\1\}[ \t]*$", config, re.M | re.S):
+        kernels, initrds = [], []
+        for line in match[2].splitlines():
+            fields = line.split(maxsplit=1)
+            if len(fields) != 2:
+                continue
+            command, operands = fields
+            if command in ("linux", "linuxefi", "linux16"):
+                paths = shlex.split(operands, comments=True)
+                if paths:
+                    kernels.append(Path(paths[0]).name)
+            if command in ("initrd", "initrdefi", "initrd16"):
+                initrds.extend(Path(item).name for item in shlex.split(operands, comments=True))
+        if len(kernels) == 1 and kernels[0].startswith("vmlinuz-"):
+            release = kernels[0].removeprefix("vmlinuz-")
+            if "initrd.img-" + release in initrds:
+                entries[match.start()] = release
+    return config, entries
+
+
+def grub_assignments(config, name):
+    return {v.strip("\"'") for v in re.findall(rf"^[ \t]*set[ \t]+{name}=(\S+)", config, re.M)}
+
+
+def grub_default(config):
+    defaults = grub_assignments(config, "default")
+    require("0" in defaults and defaults <= {"0", "${next_entry}", "$next_entry"},
+            "GRUB default is saved or custom. Review the configured boot selection")
+    env = GRUB_CONFIG.with_name("grubenv")
+    if env.exists():
+        require(not re.search(r"^next_entry=.+", run("grub-editenv", env, "list"), re.M),
+                "GRUB has a one-time next_entry. Review it before proceeding")
+
+
+def grub_preflight(previous):
+    for tool in ("grub-mkconfig", "grub-script-check", "grub-editenv"):
+        require(shutil.which(tool), f"Missing {tool}")
+    require(GRUB_DEFAULTS.is_file() and GRUB_CONFIG.is_file() and not GRUB_CONFIG.is_symlink(),
+            "A standard Debian GRUB2 setup is required")
+    require(not GRUB_MENU.is_symlink() and (not GRUB_MENU.exists() or GRUB_MENU.is_file()),
+            f"Managed settings must be a regular file: {GRUB_MENU}")
+    kernel_files(previous)
+    config, entries = grub_entries(GRUB_CONFIG)
+    grub_default(config)
+    require(previous in entries.values(), "Running kernel has no complete GRUB recovery entry")
+
+
+def validate_grub(cfg, release, previous):
+    config, entries = grub_entries(cfg)
+    grub_default(config)
+    first = re.search(r"^(menuentry|submenu)[ \t]", config, re.M)
+    require(first and entries.get(first.start()) == release,
+            f"GRUB default entry lacks the kernel/initrd pair for {release}. Do not reboot")
+    require(previous in entries.values(), f"Missing GRUB entry for previous kernel {previous}. Do not reboot")
+    require(grub_assignments(config, "timeout_style") == {"menu"}
+            and grub_assignments(config, "timeout") == {"10"},
+            "Generated GRUB menu is not set to 10 seconds. Check site settings before reboot")
+
+
+def backup_grub():
+    backup = Path(tempfile.mkdtemp(prefix="vnf-grub-backup.", dir=GRUB_CONFIG.parent))
+    shutil.copy2(GRUB_CONFIG, backup / "grub.cfg")
+    shutil.copy2(GRUB_DEFAULTS, backup / "default-grub")
+    if GRUB_MENU.exists():
+        shutil.copy2(GRUB_MENU, backup / GRUB_MENU.name)
+    print(f"GRUB backup: {backup}", flush=True)
+    return backup
+
+
+def configure_grub(release, previous, backup=None):
+    kernel_files(release)
+    grub_preflight(previous)
+    backup = backup or backup_grub()
+    previous_menu = backup / GRUB_MENU.name
+    GRUB_MENU.parent.mkdir(exist_ok=True, mode=0o755)
+    with tempfile.TemporaryDirectory(prefix=".vnf-menu.", dir=GRUB_MENU.parent) as menu_temp:
+        staged = Path(menu_temp) / GRUB_MENU.name
+        staged.write_text(MENU_SETTINGS)
+        staged.chmod(0o644)
+        staged.replace(GRUB_MENU)
+        try:
+            with tempfile.TemporaryDirectory(prefix=".vnf-grub.", dir=GRUB_CONFIG.parent) as grub_temp:
+                candidate = Path(grub_temp) / "grub.cfg"
+                run("grub-mkconfig", "-o", candidate)
+                validate_grub(candidate, release, previous)
+                candidate.chmod(GRUB_CONFIG.stat().st_mode & 0o777)
+                candidate.replace(GRUB_CONFIG)
+        except BaseException:
+            if previous_menu.exists():
+                shutil.copy2(previous_menu, staged)
+                staged.replace(GRUB_MENU)
+            else:
+                GRUB_MENU.unlink()
+            raise
+
+
+def boot(release, previous):
+    kernel_files(release)
+    kernel_files(previous)
+    validate_grub(GRUB_CONFIG, release, previous)
+    print(f"GRUB menu: 10 seconds. Default: {release}. Previous kernel: {previous}.")
     if shutil.which("dkms"):
         print(run("dkms", "status"))
 
@@ -141,12 +266,15 @@ def boot(release):
 def operate(args, work):
     info, packages, image = unpack(args.archive, args.sha256, work)
     print(json.dumps(packages, indent=2))
+    backup = None
     if args.action in ("check", "install"):
         before = json.loads(args.before.read_text())
         current = snapshot()
         # Traffic isolation can change addresses and routes after the baseline.
         require(all(before[k] == current[k] for k in ("kernel", "packages")), "State changed since capture. Review and collect again")
         require(before["packages"] == info["baseline"], "Build and target package lists differ")
+        if image:
+            grub_preflight(current["kernel"])
         empty = work / "empty"
         empty.mkdir()
         (empty / "sources.list").touch()
@@ -156,6 +284,8 @@ def operate(args, work):
         if args.action == "check":
             return
         require(args.traffic_safe, "Confirm backup, console and traffic isolation first")
+        if image:
+            backup = backup_grub()
         subprocess.run(apt, check=True)
         require(not run("dpkg", "--audit"), "Package configuration incomplete")
         run("apt-get", "check")
@@ -164,7 +294,11 @@ def operate(args, work):
     if CA in packages:
         require(Path("/etc/ssl/certs/ca-certificates.crt").stat().st_size, "Empty CA bundle")
     if image:
-        boot(image)
+        previous = (json.loads(args.before.read_text())["kernel"] if args.action == "verify"
+                    else platform.release())
+        if args.action in ("install", "configure-boot"):
+            configure_grub(image, previous, backup)
+        boot(image, previous)
     if args.action != "verify":
         print("No automatic reboot. Review boot settings and service impact.")
         return
@@ -175,6 +309,10 @@ def operate(args, work):
         require(after["kernel"] == image, "Wrong running kernel")
     for unit in args.service:
         run("systemctl", "is-active", "--", unit)
+    if CA in packages and not args.tls and sys.stdin.isatty():
+        host = input("Enter an HTTPS hostname reachable from this VNF: ").strip()
+        if host:
+            args.tls.append(host)
     require(CA not in packages or args.tls, "CA update requires --tls HOST")
     for host in args.tls:
         import socket
@@ -201,14 +339,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("collect").add_argument("output", type=Path)
-    for action in ("build", "check", "install", "check-boot", "verify"):
+    for action in ("build", "check", "install", "check-boot", "configure-boot", "verify"):
         p = sub.add_parser(action)
         p.add_argument("archive", type=Path)
         if action == "build":
-            p.add_argument("packages", nargs="+", metavar="package=version")
+            p.add_argument("packages", nargs="*", metavar="package=version")
             continue
         p.add_argument("sha256")
-        if action != "check-boot":
+        if action in ("check", "install", "verify"):
             p.add_argument("before", type=Path)
         if action == "install":
             p.add_argument("--traffic-safe", action="store_true")

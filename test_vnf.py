@@ -88,5 +88,94 @@ class Tests(unittest.TestCase):
             self.simulate("verify", kernel="new")
 
 
+class GrubTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.cfg = self.root / "grub.cfg"
+        self.defaults = self.root / "default-grub"
+        self.menu = self.root / "grub.d/zzzz-vnf-kernel-menu.cfg"
+        self.defaults.write_text("GRUB_DEFAULT=0\n")
+        self.cfg.write_text(self.config())
+        for name, path in (("GRUB_CONFIG", self.cfg), ("GRUB_DEFAULTS", self.defaults), ("GRUB_MENU", self.menu)):
+            ctx = patch.object(vnf, name, path)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+
+    def config(self, timeout=10, initrd="new", previous=True, default="0"):
+        recovery = ""
+        if previous:
+            recovery = """submenu 'Advanced options' {
+    menuentry 'old' {
+        linux /boot/vmlinuz-old
+        initrd /boot/initrd.img-old
+    }
+}
+"""
+        return f"""set default="{default}"
+set timeout_style=menu
+set timeout={timeout}
+menuentry 'new' {{
+    linux /boot/vmlinuz-new
+    initrd /boot/intel-ucode.img /boot/initrd.img-{initrd}
+}}
+{recovery}"""
+
+    @patch("vnf.run")
+    def test_default_and_previous_entries(self, run):
+        vnf.validate_grub(self.cfg, "new", "old")
+        run.assert_called_once_with("grub-script-check", self.cfg)
+
+    @patch("vnf.run")
+    def test_reject_invalid_menu(self, run):
+        for config, error in [
+            (self.config(initrd="old"), "kernel/initrd pair"),
+            (self.config(previous=False), "previous kernel"),
+            (self.config(timeout=30), "10 seconds"),
+            (self.config(default="${saved_entry}"), "saved or custom"),
+            ("submenu 'custom first item' {\n}\n" + self.config(), "default entry"),
+        ]:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                self.cfg.write_text(config)
+                vnf.validate_grub(self.cfg, "new", "old")
+
+    @patch("vnf.run")
+    def test_reject_next_entry(self, run):
+        self.cfg.with_name("grubenv").touch()
+        run.side_effect = ["", "next_entry=old"]
+        with self.assertRaisesRegex(ValueError, "next_entry"):
+            vnf.validate_grub(self.cfg, "new", "old")
+
+    @patch("vnf.kernel_files")
+    @patch("vnf.grub_preflight")
+    @patch("vnf.run")
+    def test_validate_before_replace(self, run, preflight, kernel_files):
+        original = "# working config\n"
+        self.cfg.write_text(original)
+        self.menu.parent.mkdir()
+        self.menu.write_text("# existing drop-in\n")
+
+        def generate(candidate_content):
+            def command(*args):
+                if args[0] == "grub-mkconfig":
+                    self.assertEqual(self.cfg.read_text(), original)
+                    self.assertEqual(self.menu.read_text(), vnf.MENU_SETTINGS)
+                    args[-1].write_text(candidate_content)
+                return ""
+            return command
+
+        run.side_effect = generate(self.config(timeout=30))
+        with self.assertRaisesRegex(ValueError, "10 seconds"):
+            vnf.configure_grub("new", "old")
+        self.assertEqual(self.cfg.read_text(), original)
+        self.assertEqual(self.menu.read_text(), "# existing drop-in\n")
+
+        run.side_effect = generate(self.config())
+        vnf.configure_grub("new", "old")
+        self.assertEqual(self.cfg.read_text(), self.config())
+        self.assertEqual(self.menu.read_text(), vnf.MENU_SETTINGS)
+
+
 if __name__ == "__main__":
     unittest.main()
