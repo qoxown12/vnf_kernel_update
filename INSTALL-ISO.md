@@ -2,7 +2,25 @@
 
 Debian 12 amd64 VNF에서 사용하는 읽기 전용 데이터 ISO입니다. VM의 CD/DVD에 ISO를 연결하고 기존 디스크로 부팅한 상태에서 실행합니다. ISO에는 해당 VNF의 패키지 목록이 들어 있으므로 내부 반입 경로를 사용합니다.
 
-준비된 ISO로 작업한다면 2절부터 진행합니다. 현재 배포 예제는 `vnf-kernel-20261223174638.iso`이며 목표 실행 커널은 `6.1.0-59-amd64`입니다.
+준비된 `vnf-kernel-20261223174638.iso`로 작업한다면 작업 전 상태를 확인한 뒤 2절부터 진행합니다.
+
+## 적용 버전과 작업 전 확인
+
+| 확인 항목 | 작업 전 예시(vnf-2) | 이 ISO의 목표 |
+|---|---|---|
+| 실행 커널 | `6.1.0-27-amd64` | `6.1.0-59-amd64` |
+| 커널 이미지 및 `linux-image-amd64` 패키지 버전 | `6.1.115-1` | `6.1.195-1` |
+| `ca-certificates` 패키지 버전 | `20230311` | `20250419~deb12u2` |
+
+작업 전에 대상 VM의 실제 버전을 기록합니다.
+
+```bash
+uname -r
+dpkg-query -W "linux-image-$(uname -r)" linux-image-amd64 ca-certificates
+dpkg --audit
+```
+
+`dpkg --audit`에 출력이 있으면 표시된 패키지 문제를 해결한 뒤 진행합니다.
 
 ## 1. 준비 VM에서 ISO 생성
 
@@ -46,7 +64,13 @@ bash /mnt/vnf-kernel-offline-update/update-kernel.sh install &&
 bash /mnt/vnf-kernel-offline-update/update-kernel.sh check-boot
 ```
 
-`INSTALL SUCCESS (exit 0)`와 `CHECK-BOOT PASSED (exit 0)`를 확인합니다. GRUB의 기본 커널과 이전 커널 항목을 확인한 뒤 수동으로 재부팅합니다. 재부팅 후 검증까지 가상 CD/DVD에 ISO를 연결해 둡니다. CA나 OpenJDK만 변경하는 번들은 GRUB 점검과 커널 재부팅 단계를 건너뛰고, 영향받는 서비스의 재로드 또는 재시작 후 검증합니다.
+`INSTALL SUCCESS (exit 0)`와 `CHECK-BOOT PASSED (exit 0)`를 확인합니다. GRUB 출력에서 기본 커널 `6.1.0-59-amd64`, 작업 전 커널 항목, 메뉴 시간 10초를 확인합니다.
+
+```bash
+dpkg-query -W linux-image-6.1.0-59-amd64 linux-image-amd64 ca-certificates
+```
+
+이 명령은 새 패키지의 설치 여부를 확인합니다. 실행 커널은 재부팅 후 확인합니다. 검증까지 가상 CD/DVD에 ISO를 연결해 둡니다. CA나 OpenJDK만 변경하는 번들은 GRUB 점검과 커널 재부팅 단계를 건너뛰고, 영향받는 서비스의 재로드 또는 재시작 후 검증합니다.
 
 ```bash
 systemctl reboot
@@ -54,16 +78,24 @@ systemctl reboot
 
 ## 4. 재접속 후 마운트 및 검증
 
-`lsblk`로 장치와 마운트 상태를 확인합니다. 다시 마운트할 때 실제 장치명을 사용합니다.
+재접속한 뒤 실행 커널과 패키지 버전을 위 표의 목표와 대조합니다. `dpkg --audit`는 출력이 없어야 하고, `systemctl --failed`에서는 실패한 유닛이 0개여야 합니다.
+
+```bash
+uname -r
+dpkg-query -W "linux-image-$(uname -r)" linux-image-amd64 ca-certificates
+dpkg --audit
+systemctl --failed --no-pager
+```
+
+`lsblk`로 장치와 마운트 상태를 확인한 뒤 검증 스크립트를 실행합니다. 다시 마운트할 때 실제 장치명을 사용합니다.
 
 ```bash
 (mountpoint -q /mnt/vnf-kernel-offline-update ||
   mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update) &&
-uname -r &&
 bash /mnt/vnf-kernel-offline-update/update-kernel.sh verify
 ```
 
-CA 업데이트가 포함된 경우 VNF에서 접속 가능한 내부 HTTPS 서비스의 DNS 이름을 입력합니다. `VERIFY PASSED`와 실제 VNF 경유 트래픽 정상 여부를 확인합니다.
+CA 업데이트가 포함된 경우 VNF에서 접속 가능한 내부 HTTPS 서비스의 DNS 이름을 입력합니다. `VERIFY PASSED (exit 0)`와 실제 VNF 경유 트래픽을 확인한 뒤 완료로 기록합니다.
 
 ## 5. 작업 완료 후 ISO 분리
 

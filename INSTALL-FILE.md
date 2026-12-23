@@ -2,6 +2,24 @@
 
 대상 VNF에 패치 번들을 복사하고 압축을 풀어 `update-kernel.sh`를 실행합니다. 대상은 Debian 12 amd64와 표준 Debian 커널 및 GRUB2를 사용하는 VNF입니다. 대상 VM에서 아래 명령을 root로 실행합니다.
 
+## 적용 버전과 작업 전 확인
+
+| 확인 항목 | 작업 전 예시(vnf-2) | 이 번들의 목표 |
+|---|---|---|
+| 실행 커널 | `6.1.0-27-amd64` | `6.1.0-59-amd64` |
+| 커널 이미지 및 `linux-image-amd64` 패키지 버전 | `6.1.115-1` | `6.1.195-1` |
+| `ca-certificates` 패키지 버전 | `20230311` | `20250419~deb12u2` |
+
+작업 전에 대상 VM의 실제 버전을 기록합니다.
+
+```bash
+uname -r
+dpkg-query -W "linux-image-$(uname -r)" linux-image-amd64 ca-certificates
+dpkg --audit
+```
+
+`dpkg --audit`에 출력이 있으면 표시된 패키지 문제를 해결한 뒤 진행합니다.
+
 ## 1. 파일 반입과 체크섬 확인
 
 대상용 `.tar.gz`와 해당 `.tar.gz.sha256`을 `/root/update/`에 함께 둡니다. 아래는 `vnf-kernel-20261223165502.tar.gz`를 반입한 예입니다. 다른 번들을 사용하면 명령의 파일명과 작업 디렉터리명을 함께 조정합니다.
@@ -32,7 +50,13 @@ bash update-kernel.sh install &&
 bash update-kernel.sh check-boot
 ```
 
-`INSTALL SUCCESS (exit 0)`와 `CHECK-BOOT PASSED (exit 0)`를 확인합니다. 커널 번들은 기본 부팅 항목과 이전 커널 항목을 검증하고 GRUB 메뉴를 10초로 설정합니다.
+`INSTALL SUCCESS (exit 0)`와 `CHECK-BOOT PASSED (exit 0)`를 확인합니다. GRUB 출력에서 기본 커널 `6.1.0-59-amd64`, 작업 전 커널 항목, 메뉴 시간 10초를 확인합니다.
+
+```bash
+dpkg-query -W linux-image-6.1.0-59-amd64 linux-image-amd64 ca-certificates
+```
+
+이 명령은 새 패키지의 설치 여부를 확인합니다. 실행 커널은 재부팅 후 확인합니다.
 
 ## 4. 재부팅 및 검증
 
@@ -42,11 +66,19 @@ bash update-kernel.sh check-boot
 systemctl reboot
 ```
 
-재접속한 뒤 실행 커널과 검증 결과를 확인합니다. 이 번들의 목표 실행 커널은 `6.1.0-59-amd64`입니다.
+재접속한 뒤 실행 커널과 패키지 버전을 위 표의 목표와 대조합니다. `dpkg --audit`는 출력이 없어야 하고, `systemctl --failed`에서는 실패한 유닛이 0개여야 합니다.
+
+```bash
+uname -r
+dpkg-query -W "linux-image-$(uname -r)" linux-image-amd64 ca-certificates
+dpkg --audit
+systemctl --failed --no-pager
+```
+
+그다음 검증 스크립트를 실행합니다.
 
 ```bash
 cd /root/update/vnf-kernel-20261223165502/vnf-kernel-offline-update &&
-uname -r &&
 bash update-kernel.sh verify
 ```
 
