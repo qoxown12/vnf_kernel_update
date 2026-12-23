@@ -22,8 +22,10 @@ state_root=/var/lib/vnf-kernel-offline
 mkdir -p -- "$state_root"
 [[ ! -L $state_root && $(stat -c '%u:%a' -- "$state_root") == 0:700 ]] ||
     die "Expected a root-owned state directory (0700): $state_root"
-log_dir="$state_root/logs"
+log_dir=/var/log/vnf-kernel-offline
 mkdir -p -- "$log_dir"
+[[ ! -L $log_dir && $(stat -c '%u:%a' -- "$log_dir") == 0:700 ]] ||
+    die "Expected a root-owned log directory (0700): $log_dir"
 timestamp() { date -u +%FT%TZ; }
 log_file=$(mktemp -- "$log_dir/$(date -u +%Y%m%dT%H%M%SZ)-$mode.XXXXXXXX.log")
 
