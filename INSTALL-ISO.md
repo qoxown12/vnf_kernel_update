@@ -2,6 +2,8 @@
 
 Debian 12 amd64 VNF에서 사용하는 읽기 전용 데이터 ISO입니다. VM의 CD/DVD에 ISO를 연결하고 기존 디스크로 부팅한 상태에서 실행합니다. ISO에는 해당 VNF의 패키지 목록이 들어 있으므로 내부 반입 경로를 사용합니다.
 
+준비된 ISO로 작업한다면 2절부터 진행합니다. 현재 배포 예제는 `vnf-kernel-20261223174638.iso`이며 목표 실행 커널은 `6.1.0-59-amd64`입니다.
+
 ## 1. 준비 VM에서 ISO 생성
 
 대상 VNF의 패키지 상태를 기준으로 만든 `.tar.gz`와 `.tar.gz.sha256`이 필요합니다. 인터넷 연결이 가능한 준비 VM에 Python 3.11과 `genisoimage`를 준비합니다. `isoinfo`는 Debian의 `genisoimage` 패키지에 포함됩니다.
@@ -21,7 +23,7 @@ VM 내에서 `lsblk`로 `VNF_KERNEL_UPDATE` 볼륨의 장치를 확인합니다.
 
 ```bash
 lsblk -o NAME,TYPE,FSTYPE,LABEL,MOUNTPOINTS
-mkdir -p /mnt/vnf-kernel-offline-update
+mkdir -p /mnt/vnf-kernel-offline-update &&
 mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update
 ```
 
@@ -37,14 +39,14 @@ mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update
 )
 ```
 
-`CHECK PASSED`를 확인하고 백업, 콘솔 접속, 트래픽 전환을 마친 뒤 설치합니다. 설치 확인 입력은 생략되며 실행 즉시 사전 점검을 시작합니다.
+`CHECK PASSED (exit 0)`를 확인하고 백업, 콘솔 접속, 트래픽 전환을 마친 뒤 설치합니다. HA 구성은 Standby부터 작업합니다. `Build and target package lists differ`가 나오면 해당 VNF의 `/var/lib/dpkg/status`를 기준으로 번들을 다시 만듭니다. 설치 명령을 실행하면 모의 설치를 거쳐 패키지를 적용합니다.
 
 ```bash
 bash /mnt/vnf-kernel-offline-update/update-kernel.sh install &&
 bash /mnt/vnf-kernel-offline-update/update-kernel.sh check-boot
 ```
 
-`INSTALL SUCCESS`와 `CHECK-BOOT PASSED`를 확인합니다. GRUB의 기본 커널과 이전 커널 항목을 확인한 뒤 수동으로 재부팅합니다. 재부팅 후 검증까지 가상 CD/DVD에 ISO를 연결해 둡니다.
+`INSTALL SUCCESS (exit 0)`와 `CHECK-BOOT PASSED (exit 0)`를 확인합니다. GRUB의 기본 커널과 이전 커널 항목을 확인한 뒤 수동으로 재부팅합니다. 재부팅 후 검증까지 가상 CD/DVD에 ISO를 연결해 둡니다. CA나 OpenJDK만 변경하는 번들은 GRUB 점검과 커널 재부팅 단계를 건너뛰고, 영향받는 서비스의 재로드 또는 재시작 후 검증합니다.
 
 ```bash
 systemctl reboot
@@ -55,9 +57,9 @@ systemctl reboot
 `lsblk`로 장치와 마운트 상태를 확인합니다. 다시 마운트할 때 실제 장치명을 사용합니다.
 
 ```bash
-mountpoint -q /mnt/vnf-kernel-offline-update ||
-  mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update
-uname -r
+(mountpoint -q /mnt/vnf-kernel-offline-update ||
+  mount -t iso9660 -o ro /dev/sr0 /mnt/vnf-kernel-offline-update) &&
+uname -r &&
 bash /mnt/vnf-kernel-offline-update/update-kernel.sh verify
 ```
 

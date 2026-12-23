@@ -8,7 +8,10 @@ VNF 가상머신의 Linux 커널, 시스템 CA 인증서 및 추가 보안 패�
 
 ## 에어갭 작업 순서
 
-ISO 반입 → 연결·마운트 → 내부 체크섬 확인 → check → install → check-boot → 수동 재부팅 → verify 순서로 진행합니다. Python 3.11, Bash, iproute2, procps, systemd가 필요합니다. 대상에서 실행하는 명령은 root 권한이 필요합니다. 장치 확인과 재부팅 후 재마운트 절차는 [ISO 배포 가이드](INSTALL-ISO.md)에 있습니다.
+- [ISO 연결 및 실행 가이드](INSTALL-ISO.md)에서 가상 CD/DVD를 통한 반입 절차를 확인합니다.
+- [패치 파일 직접 실행 가이드](INSTALL-FILE.md)에서 `.tar.gz`와 체크섬 파일을 VNF에 복사하는 절차를 확인합니다.
+
+두 방식 모두 사전 점검 → 설치 → 부팅 점검 → 수동 재부팅 → 검증 순서로 진행합니다. 대상에서는 root 권한과 Python 3.11, Bash, iproute2, procps, systemd가 필요합니다.
 
 ### 인터넷 연결 준비 VM에서 다운로드
 
