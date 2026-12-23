@@ -1,8 +1,10 @@
 import argparse
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -54,7 +56,41 @@ class Tests(unittest.TestCase):
         manifest = {"files": {deb.name: vnf.digest(deb)}, "targets": {"vnf-test-only": "1"}}
         self.archive([("manifest.json", json.dumps(manifest).encode()), (deb.name, deb.read_bytes())])
         self.assertEqual(vnf.unpack(self.tar, vnf.digest(self.tar), self.work)[1], manifest["targets"])
-        vnf.run("apt-get", "-s", "--no-download", "--no-remove", "install", self.work / deb.name)
+        vnf.run(*vnf.offline_apt(self.work, simulate=True))
+
+    @unittest.skipUnless(os.geteuid() == 0, "An isolated dpkg install requires root")
+    def test_offline_apt_installs_local_deb(self):
+        # Use an isolated dpkg database, root filesystem and APT configuration.
+        dpkg_root = self.root / "sysroot"
+        admindir = dpkg_root / "var/lib/dpkg"
+        apt_config_dir = self.root / "empty-config"
+        logs = self.root / "logs"
+        for directory in (admindir, apt_config_dir, logs):
+            directory.mkdir(parents=True)
+        (admindir / "status").touch()
+        config = self.root / "apt.conf"
+        config.write_text(f'Dir::Etc::parts "{apt_config_dir}";\n'
+                          f'Dir::Etc::main "{apt_config_dir / "apt.conf"}";\n')
+        src = self.root / "src"
+        (src / "DEBIAN").mkdir(parents=True)
+        (src / "DEBIAN/control").write_text(
+            "Package: vnf-offline-install-test\nVersion: 1\nArchitecture: all\n"
+            "Maintainer: Test <test@example.org>\nDescription: temporary test\n"
+        )
+        payload = Path("usr/share/vnf-offline-install-test/marker")
+        (src / payload).parent.mkdir(parents=True)
+        (src / payload).write_text("local package\n")
+        vnf.run("dpkg-deb", "--build", src, self.work / "test.deb")
+        options = ["-o", f"Dir::State::status={admindir}/status",
+                   "-o", f"Dir::State::extended_states={self.root}/extended_states",
+                   "-o", f"Dir::Log={logs}", "-o", "APT::Sandbox::User=root",
+                   "-o", f"DPkg::Options::=--root={dpkg_root}", "--assume-yes"]
+        env = dict(os.environ, APT_CONFIG=str(config), LC_ALL="C")
+        result = subprocess.run(vnf.offline_apt(self.work, options), env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((dpkg_root / payload).read_text(), "local package\n")
+        self.assertEqual(vnf.installed("vnf-offline-install-test", admindir), "1")
 
     def test_build_uses_exported_target_dependency_state(self):
         status = self.root / "exported.status"

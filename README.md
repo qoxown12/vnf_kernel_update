@@ -167,6 +167,25 @@ sha256sum /root/vnf.tar.gz
 
 빈 디렉터리에서 실행합니다. 아래 경로가 이미 있으면 이전 작업을 보관하고 새 경로를 사용합니다.
 
+아래 함수를 Bash에서 정의합니다. 다른 셸에서 설치할 경우 다시 정의합니다. APT의 소스, 목록과 캐시를 빈 작업 경로로 지정해 반입한 패키지만 사용합니다.
+
+```bash
+vnf_local_apt_install() (
+  set -eu
+  apt_work=$(mktemp -d)
+  trap 'rm -rf -- "$apt_work"' EXIT
+  mkdir -p "$apt_work"/{lists,archives,sources.d}
+  touch "$apt_work/sources.list"
+  apt-get "$@" --no-remove \
+    -o APT::Get::Download=true \
+    -o "Dir::Etc::sourcelist=$apt_work/sources.list" \
+    -o "Dir::Etc::sourceparts=$apt_work/sources.d" \
+    -o "Dir::State::lists=$apt_work/lists" \
+    -o "Dir::Cache::archives=$apt_work/archives" \
+    -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= install ./*.deb
+)
+```
+
 ```bash
 (
   set -eu
@@ -175,7 +194,7 @@ sha256sum /root/vnf.tar.gz
   tar -xzf /root/vnf.tar.gz
   sha256sum -c SHA256SUMS
   cat packages.txt
-  apt-get -s --no-download --no-remove install ./*.deb
+  vnf_local_apt_install -s
 )
 ```
 
@@ -192,7 +211,7 @@ sha256sum /root/vnf.tar.gz
   set -eu
   cd /root/vnf-bundle
   sha256sum -c SHA256SUMS
-  apt-get --no-download --no-remove install ./*.deb
+  vnf_local_apt_install
   dpkg --audit
   apt-get check
   dpkg-query -W linux-image-amd64 ca-certificates

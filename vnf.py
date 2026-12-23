@@ -171,10 +171,20 @@ def offline_apt(work, options=(), simulate=False):
     empty = work / "empty"
     empty.mkdir(exist_ok=True)
     (empty / "sources.list").touch()
+    (empty / "lists").mkdir(exist_ok=True)
+    (empty / "archives").mkdir(exist_ok=True)
     mode = ["-s"] if simulate else []
-    return ["apt-get", *mode, "--no-download", "--no-remove", *options,
+    # APT 2.6 must acquire local debs to resolve paths for dpkg. Empty
+    # sources, lists and cache limit acquisition to the explicit files.
+    return ["apt-get", *mode, "--no-remove", *options,
+            "-o", "APT::Get::Download=true",
             "-o", f"Dir::Etc::sourcelist={empty}/sources.list",
-            "-o", f"Dir::Etc::sourceparts={empty}", "install", *sorted(work.glob("*.deb"))]
+            "-o", f"Dir::Etc::sourceparts={empty}",
+            "-o", f"Dir::State::lists={empty}/lists",
+            "-o", f"Dir::Cache::archives={empty}/archives",
+            "-o", "Dir::Cache::pkgcache=",
+            "-o", "Dir::Cache::srcpkgcache=",
+            "install", *sorted(work.glob("*.deb"))]
 
 
 def kernel_files(release):
