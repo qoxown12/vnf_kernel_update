@@ -27,14 +27,14 @@ sudo bash prepare-debian12-kernel-offline.sh ./output
 ```bash
 read -r -p '반입한 tar.gz 파일명: ' archive
 sha256sum -c "$archive.sha256" && tar -xzf "$archive" && cd vnf-kernel-offline &&
-  bash install-kernel.sh check
+  bash update-kernel.sh check
 ```
 
 `check`는 설치 전 상태를 수집하고, 번들과 대상의 패키지 구성을 비교하고, APT 모의 설치를 실행합니다. 커널이 포함된 경우 기존 커널의 GRUB2 항목과 기본 선택도 점검합니다. 상태는 `/var/lib/vnf-kernel-offline/<번들 SHA-256>/before.json`에 저장됩니다. 사전 점검이 통과하고 백업, 콘솔 접속, 트래픽 격리가 끝나면 `install`을 실행하고 확인 프롬프트에 `YES`를 입력합니다.
 
 ```bash
-bash install-kernel.sh install
-bash install-kernel.sh check-boot
+bash update-kernel.sh install
+bash update-kernel.sh check-boot
 ```
 
 커널 번들의 `install`은 패키지 설치 전 GRUB 설정을 `/boot/grub/vnf-grub-backup.*`에 백업합니다. 설치 후 `/etc/default/grub.d/zzzz-vnf-kernel-menu.cfg`에 다음 값을 설정합니다.
@@ -45,16 +45,16 @@ GRUB_TIMEOUT=10
 GRUB_RECORDFAIL_TIMEOUT=10
 ```
 
-`grub-mkconfig`로 만든 후보에서 기본 항목이 새 커널을 선택하는지, 각 항목에 일치하는 커널과 initramfs가 있는지, 이전 커널 항목과 10초 메뉴가 유지되는지 확인한 뒤 GRUB 설정을 교체합니다. 기존 설정에 저장된 기본값이나 1회 부팅 항목이 있으면 선택 상태 확인을 위해 중단합니다. `check-boot`는 GRUB 설정을 읽어 재검증합니다. 패키지 설치를 이미 마친 경우 `bash install-kernel.sh configure-boot`로 GRUB 구성만 다시 실행할 수 있습니다. CA 전용 번들은 GRUB 단계를 건너뜁니다.
+`grub-mkconfig`로 만든 후보에서 기본 항목이 새 커널을 선택하는지, 각 항목에 일치하는 커널과 initramfs가 있는지, 이전 커널 항목과 10초 메뉴가 유지되는지 확인한 뒤 GRUB 설정을 교체합니다. 기존 설정에 저장된 기본값이나 1회 부팅 항목이 있으면 선택 상태 확인을 위해 중단합니다. `check-boot`는 GRUB 설정을 읽어 재검증합니다. 패키지 설치를 이미 마친 경우 `bash update-kernel.sh configure-boot`로 GRUB 구성만 다시 실행할 수 있습니다. CA 전용 번들은 GRUB 단계를 건너뜁니다.
 
 ### 재부팅 후 검증
 
-`install` 및 `check-boot`가 성공한 뒤 6절에 따라 콘솔에서 수동 재부팅합니다. 이전 커널은 VM 콘솔의 GRUB 고급 옵션에서 선택할 수 있습니다. 다시 접속해 같은 디렉터리에서 검증합니다. `--service`와 `--tls`는 여러 번 지정할 수 있습니다. CA를 업데이트한 뒤 간단히 `bash install-kernel.sh verify`를 실행하면 에어갭 VNF에서 접근 가능한 HTTPS 호스트 이름을 입력하라는 프롬프트가 표시됩니다.
+`install` 및 `check-boot`가 성공한 뒤 6절에 따라 콘솔에서 수동 재부팅합니다. 이전 커널은 VM 콘솔의 GRUB 고급 옵션에서 선택할 수 있습니다. 다시 접속해 같은 디렉터리에서 검증합니다. `--service`와 `--tls`는 여러 번 지정할 수 있습니다. CA를 업데이트한 뒤 간단히 `bash update-kernel.sh verify`를 실행하면 에어갭 VNF에서 접근 가능한 HTTPS 호스트 이름을 입력하라는 프롬프트가 표시됩니다.
 
 ```bash
 read -r -p 'VNF systemd 서비스 이름: ' unit
 read -r -p '내부 HTTPS DNS 이름: ' host
-bash install-kernel.sh verify --service "$unit" --tls "$host"
+bash update-kernel.sh verify --service "$unit" --tls "$host"
 ```
 
 `verify`는 재부팅 후 커널 버전, 패키지, 네트워크 및 TLS를 확인합니다. HA 역할과 실제 트래픽은 7절에 따라 확인합니다. 기존 `python3 vnf.py` 호출도 사용할 수 있습니다. 테스트는 개발 환경에서 `python3 -m unittest -v`로 실행합니다.

@@ -18,7 +18,7 @@ mkdir -- "$stage/vnf-kernel-offline"
 bundle_dir="$stage/vnf-kernel-offline"
 
 python3 "$source_dir/vnf.py" build "$bundle_dir/vnf.tar.gz" "$@"
-cp -- "$source_dir/"{vnf.py,install-kernel.sh,README.md} "$bundle_dir/"
+cp -- "$source_dir/"{vnf.py,update-kernel.sh,README.md} "$bundle_dir/"
 archive="vnf-kernel-$(date +%Y%m%d%H%M%S).tar.gz"
 tar -C "$stage" -czf "$stage/$archive" vnf-kernel-offline
 (cd -- "$stage" && sha256sum -- "$archive" > "$archive.sha256")
