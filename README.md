@@ -6,6 +6,56 @@ VNF 가상머신의 Linux 커널, 시스템 CA 인증서 및 추가 보안 패�
 
 [SystemVM 빌드](https://github.com/qoxown12/systemvm_kernel_update/blob/255b9793740c9b38fc6a163e04befe02fa0cae39/BUILD.md)와 [설치](https://github.com/qoxown12/systemvm_kernel_update/blob/255b9793740c9b38fc6a163e04befe02fa0cae39/INSTALL.md)의 수집 → 반입 → 설치 → 부팅 점검 → 검증 순서를 따릅니다. 기존 CA 버전 고정과 [원격 스크립트의 자동 재부팅](https://github.com/qoxown12/systemvm_kernel_update/blob/255b9793740c9b38fc6a163e04befe02fa0cae39/REMOTE-INSTALL.md)을 피하기 위해 아래에서는 APT와 수동 재부팅을 사용합니다. SystemVM 배포 스크립트를 VNF에서 실행하지 않습니다.
 
+## 자동화 실행 방법
+
+Python 3.11 표준 라이브러리로 작성한 [vnf.py](vnf.py)를 준비 VM과 대상 VM에 복사합니다. 아래 자동화 경로와 뒤의 수동 절차 중 하나만 사용합니다. 두 방식의 번들 형식은 서로 다릅니다. 자동화는 root로 실행하며 SSH 접속, HA 전환, 재부팅, 롤백은 운영자가 제어합니다.
+
+1. 아래 1~2절에 따라 백업, 콘솔, HA와 트래픽을 확인합니다. 대상 VM의 새 작업 디렉터리에서 변경 전 상태를 저장합니다. iproute2, procps, systemd가 필요합니다.
+
+   ```bash
+   python3 vnf.py collect before.json
+   ```
+
+2. 대상과 설치 패키지 목록 및 버전이 동일한 Debian 12 준비 VM에서 아래를 실행합니다. 승인한 정확한 Debian 버전을 입력합니다. 필요 시 추가 패키지를 같은 형식으로 지정합니다. 이미 최신인 패키지만 지정하면 번들을 만들지 않습니다.
+
+   ```bash
+   apt-get update --error-on=any
+   apt-cache policy linux-image-amd64 ca-certificates
+   read -r -p 'linux-image-amd64 버전: ' KVER
+   read -r -p 'ca-certificates 버전: ' CAVER
+   python3 vnf.py build vnf.tar.gz "linux-image-amd64=$KVER" "ca-certificates=$CAVER"
+   ```
+
+3. 번들에는 설치 목록이 포함되므로 내부 경로로만 반입합니다. 빌드가 출력한 SHA-256을 별도 신뢰 경로로 전달합니다. 대상에서 다음 단계를 하나씩 실행하고 오류가 발생하면 중단합니다. check 결과에서 삭제, 미승인 의존성, 예상하지 않은 변경을 확인합니다.
+
+   ```bash
+   read -r -p '승인 SHA-256: ' SHA
+   python3 vnf.py check vnf.tar.gz "$SHA" before.json
+   ```
+
+4. 콘솔과 복구 수단을 확보하고 5절의 트래픽 격리를 완료한 뒤에만 설치합니다. --traffic-safe는 운영자의 확인이며 실제 트래픽을 감지하지 않습니다. 설치 후 패키지와 부팅 파일을 점검합니다. check-boot로 재점검할 수 있습니다.
+
+   ```bash
+   python3 vnf.py install vnf.tar.gz "$SHA" before.json --traffic-safe
+   python3 vnf.py check-boot vnf.tar.gz "$SHA"
+   ```
+
+5. 6절에 따라 GRUB 기본 선택과 드라이버를 직접 확인하고 커널 변경 시 수동 재부팅합니다. 재접속 후 동일한 디렉터리에서 검증합니다. --service 및 --tls는 여러 번 지정할 수 있습니다. CA 변경 시 시스템 CA로 신뢰하는 실제 HTTPS 호스트가 최소 하나 필요합니다.
+
+   ```bash
+   read -r -p '승인 SHA-256: ' SHA
+   read -r -p 'VNF systemd 서비스 이름: ' UNIT
+   read -r -p '업무용 HTTPS DNS 이름: ' HOST
+   python3 vnf.py verify vnf.tar.gz "$SHA" before.json after.json --service "$UNIT" --tls "$HOST"
+   diff -u before.json after.json
+   ```
+
+   상태 파일은 덮어쓰지 않습니다. 재검증 시 새 파일명을 사용합니다. 주소, 정책, 동적 경로 등 차이가 있으면 검토를 위해 실패로 반환합니다. HA 역할 및 실제 패킷 통과는 7절에서 별도 확인합니다. 실패하면 8절을 따릅니다.
+
+테스트는 개발 환경에서 `python3 -m unittest -v`로 실행합니다. 테스트 패키지를 생성하고 APT 모의 설치만 진행합니다.
+
+## 수동 작업 절차 및 운영 판단 기준
+
 ## 1. 대상과 조치 범위 확정
 
 대상 VM에서 root 권한으로 확인합니다. 각 코드 블록은 단계별로 실행하고 오류가 나면 다음 단계로 넘어가지 않습니다.

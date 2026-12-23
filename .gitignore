@@ -1,0 +1,10 @@
+__pycache__/
+*.deb
+*.tar.gz
+*.iso
+*.key
+*.pem
+*.json
+*.log
+id_rsa*
+id_ed25519*
