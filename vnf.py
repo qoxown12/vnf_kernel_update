@@ -79,7 +79,7 @@ def build(args, work):
         targets[name] = version
     subprocess.run(["apt-get", "update", "--error-on=any"], check=True)
     (work / "partial").mkdir()
-    subprocess.run(["apt-get", "-o", f"Dir::Cache::archives={work}/", "--download-only",
+    subprocess.run(["apt-get", "-o", f"Dir::Cache::archives={work}/", "--download-only", "--assume-yes",
                     "--no-remove", "install", *args.packages], check=True)
     files = sorted(work.glob("*.deb"))
     require(files, "No updates downloaded")
@@ -91,7 +91,10 @@ def build(args, work):
     with tarfile.open(args.archive, "x:gz") as tar:
         for path in [info, *files]:
             tar.add(path, arcname=path.name)
-    print(digest(args.archive), args.archive)
+    checksum = digest(args.archive)
+    args.archive.with_name(args.archive.name + ".sha256").write_text(
+        f"{checksum}  {args.archive.name}\n")
+    print(checksum, args.archive)
 
 
 def unpack(archive, expected, work):
