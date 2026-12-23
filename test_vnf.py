@@ -1,4 +1,5 @@
 import argparse
+from contextlib import redirect_stdout
 import io
 import json
 import os
@@ -127,7 +128,7 @@ class Tests(unittest.TestCase):
             manifest = json.load(archive.extractfile("manifest.json"))
         self.assertEqual(manifest["baseline"], "vnf-target-dependency\t1\nvnf-test-only\t1")
 
-    def simulate(self, action, baseline="a", safe=False, kernel=None):
+    def simulate(self, action, baseline="a", safe=False, kernel=None, apt_error=None):
         before = self.root / "before"
         state = {"packages": "a", "kernel": "old", "failed": ""}
         vnf.save(before, state)
@@ -135,7 +136,7 @@ class Tests(unittest.TestCase):
                                   after=self.root / "after", traffic_safe=safe, service=[], tls=[])
         with patch("vnf.unpack", return_value=({"baseline": baseline, "targets": {}}, {}, kernel)), \
              patch("vnf.snapshot", return_value=state), patch("vnf.boot"), \
-             patch("vnf.subprocess.run") as run:
+             patch("vnf.subprocess.run", side_effect=apt_error) as run:
             self.calls = run
             vnf.operate(args, self.work)
 
@@ -151,9 +152,20 @@ class Tests(unittest.TestCase):
         self.assertIn("-s", self.calls.call_args.args[0])
 
     def test_check_only(self):
-        self.simulate("check")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.simulate("check")
         self.assertEqual(self.calls.call_count, 1)
         self.assertIn("-s", self.calls.call_args.args[0])
+        self.assertEqual(output.getvalue().splitlines()[-1],
+                         "CHECK PASSED. Offline installation plan verified.")
+
+    def test_failed_apt_check_does_not_report_success(self):
+        output = io.StringIO()
+        error = subprocess.CalledProcessError(100, ["apt-get", "-s"])
+        with redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError):
+            self.simulate("check", apt_error=error)
+        self.assertNotIn("CHECK PASSED", output.getvalue())
 
     def test_wrong_boot(self):
         with self.assertRaisesRegex(ValueError, "running"):

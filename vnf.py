@@ -321,6 +321,7 @@ def operate(args, work):
             grub_preflight(current["kernel"])
         subprocess.run(offline_apt(work, simulate=True), check=True)
         if args.action == "check":
+            print("CHECK PASSED. Offline installation plan verified.", flush=True)
             return
         require(args.traffic_safe, "Confirm backup, console and traffic isolation first")
         if image:

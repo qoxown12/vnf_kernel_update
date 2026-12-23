@@ -32,7 +32,7 @@ sha256sum -c "$archive.sha256" && tar -xzf "$archive" && cd vnf-kernel-offline-u
   bash update-kernel.sh check
 ```
 
-`check`는 설치 전 상태를 수집하고, 번들과 대상의 패키지 구성을 비교하고, APT 모의 설치를 실행합니다. 커널이 포함된 경우 기존 커널의 GRUB2 항목과 기본 선택도 점검합니다. 상태는 `/var/lib/vnf-kernel-offline/<번들 SHA-256>/before.json`에 저장됩니다. 사전 점검이 통과하고 백업, 콘솔 접속, 트래픽 격리가 끝나면 `install`을 실행하고 확인 프롬프트에 `YES`를 입력합니다.
+`check`는 설치 전 상태를 수집하고, 번들과 대상의 패키지 구성을 비교하고, APT 모의 설치를 실행합니다. 커널이 포함된 경우 기존 커널의 GRUB2 항목과 기본 선택도 점검합니다. 모든 점검에 성공하면 마지막에 `CHECK PASSED. Offline installation plan verified.`를 출력합니다. 상태는 `/var/lib/vnf-kernel-offline/<번들 SHA-256>/before.json`에 저장됩니다. 사전 점검이 통과하고 백업, 콘솔 접속, 트래픽 격리가 끝나면 `install`을 실행하고 확인 프롬프트에 `YES`를 입력합니다.
 
 ```bash
 bash update-kernel.sh install
